@@ -1,0 +1,48 @@
+name: 실시간 눈·비 (10분마다)
+# 내땅 보이소의 눈·비 자료를 10분마다 받아 이 저장소의 gh-pages 가지에 올림 → https://ssemtke25-png.github.io/wx/
+#   받는 코드는 survey-guide 저장소의 scripts/wx_fetch.py · wx_loop.py 를 그때그때 가져다 씀 (고칠 때는 survey-guide 만 고치면 됨)
+#   비밀값 : KMA_HUB_KEY (기상청 API허브 인증키)
+#   멈추려면 : 도는 것을 Cancel 하고, 오른쪽 위 ··· → Disable workflow
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 */2 * * *'   # 혹시 끊겼을 때 다시 켜는 용도 (평소에는 스스로 이어감)
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: wx
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 356
+    env:
+      PYTHONUTF8: '1'
+      PYTHONUNBUFFERED: '1'
+      KMA_HUB_KEY: ${{ secrets.KMA_HUB_KEY }}
+      GH_TOKEN: ${{ github.token }}
+      WX_OUT: ${{ github.workspace }}/out
+      WX_GEO: ${{ github.workspace }}/src/data/sgg.geojson
+    steps:
+      - name: 받는 코드 가져오기
+        uses: actions/checkout@v4
+        with:
+          repository: ssemtke25-png/survey-guide
+          path: src
+          sparse-checkout: |
+            /scripts/wx_fetch.py
+            /scripts/wx_loop.py
+            /data/sgg.geojson
+            /data/wx/
+          sparse-checkout-cone-mode: false
+      - name: 앞 자료 이어받기
+        run: |
+          mkdir -p out && cp src/data/wx/*.json out/ || true
+          git clone -q --depth 1 -b gh-pages "https://github.com/${{ github.repository }}.git" prev 2>/dev/null && cp prev/*.json out/ || echo '처음이라 앞 자료가 없어요'
+      - name: 10분마다 받기
+        id: loop
+        run: python3 src/scripts/wx_loop.py
+      - name: 다음 차례 부르기
+        if: ${{ !cancelled() && steps.loop.outputs.next == 'yes' }}
+        run: gh workflow run run.yml --repo "${{ github.repository }}" --ref "${{ github.ref_name }}"
